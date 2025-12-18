@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/liserjrqlxue/goUtil/simpleUtil"
 )
@@ -131,4 +132,75 @@ func Symlink(source, dest string) error {
 		log.Printf("Error: dest[%s] stat err:%v", dest, err)
 	}
 	return nil
+}
+
+// ShouldSkipReprocess 检查源文件是否早于目标文件（需要重新处理）
+// 如果dest不存在，返回false（需要处理）
+// 如果source不存在，返回false（无法比较）
+// 如果source修改时间早于dest，返回true（跳过处理）
+// 其他情况返回false（需要处理）
+func ShouldSkipReprocess(sourcePath, destPath string) (bool, error) {
+	// 获取源文件信息
+	sourceInfo, err := os.Stat(sourcePath)
+	if err != nil {
+		// 源文件不存在或无法访问，返回false（需要处理或报错）
+		return false, err
+	}
+
+	// 获取目标文件信息
+	destInfo, err := os.Stat(destPath)
+	if err != nil {
+		// 目标文件不存在，返回false（需要处理）
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		// 其他错误
+		return false, err
+	}
+
+	// 比较修改时间
+	sourceModTime := sourceInfo.ModTime()
+	destModTime := destInfo.ModTime()
+
+	// 源文件修改时间早于目标文件修改时间
+	return sourceModTime.Before(destModTime), nil
+}
+
+// ShouldSkipReprocessWithThreshold 带时间阈值的版本，防止文件系统时间精度问题
+// threshold 是容忍的时间差，比如1秒或2秒，避免因文件系统时间精度导致的误判
+func ShouldSkipReprocessWithThreshold(sourcePath, destPath string, threshold time.Duration) (bool, error) {
+	sourceInfo, err := os.Stat(sourcePath)
+	if err != nil {
+		return false, err
+	}
+
+	destInfo, err := os.Stat(destPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+
+	sourceModTime := sourceInfo.ModTime()
+	destModTime := destInfo.ModTime()
+
+	// 考虑时间阈值，当时间差小于阈值时视为同时修改
+	timeDiff := sourceModTime.Sub(destModTime)
+
+	// 如果源文件修改时间早于（目标文件修改时间 - 阈值），则返回true
+	return timeDiff < -threshold, nil
+}
+
+// IsSourceNewerThanDest 更清晰的命名，检查源文件是否比目标文件新
+// 如果源文件比目标文件新（或目标不存在），返回true（需要处理）
+// 如果源文件比目标文件旧，返回false（跳过处理）
+func IsSourceNewerThanDest(sourcePath, destPath string) (bool, error) {
+	shouldReprocess, err := ShouldSkipReprocess(sourcePath, destPath)
+	if err != nil {
+		return true, err
+	}
+	// ShouldReprocess返回true表示源文件早于目标文件（跳过）
+	// 所以这里取反，表示需要处理的情况
+	return !shouldReprocess, nil
 }
